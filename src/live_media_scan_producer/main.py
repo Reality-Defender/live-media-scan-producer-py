@@ -1,5 +1,6 @@
 import asyncio
 import argparse
+import contextvars
 import json
 from dataclasses import dataclass, asdict
 import logging
@@ -27,6 +28,17 @@ except Exception:
         ConnectionClosed = None  # type: ignore
 
 log = logging.getLogger(__name__)
+
+# Name of the file the current asyncio task is streaming; set in batch mode so
+# interleaved log lines from concurrent sessions can be told apart.
+current_file: contextvars.ContextVar[str | None] = contextvars.ContextVar("current_file", default=None)
+
+
+class FileTagFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        name = current_file.get()
+        record.file_tag = f"[{name}] " if name else ""
+        return True
 
 
 class SessionError(Exception):
@@ -201,14 +213,17 @@ class Config:
     mime_type_override: str | None = None
     sample_rate: int | None = None
     bitrate: int | None = None
+    session_api_url: str | None = None
 
     @property
     def session_api_base_url(self) -> str:
-        """Derive the session API base URL from the LMS WebSocket endpoint.
+        """Session API base URL: SESSION_API_URL if set, else derived from the LMS endpoint.
 
-        Transforms e.g. wss://dev.lms.os.realitydefender.xyz:443/ws
-                     -> https://dev.session-api.os.realitydefender.xyz
+        Derivation transforms e.g. wss://dev.lms.os.realitydefender.xyz:443/ws
+                                -> https://dev.session-api.os.realitydefender.xyz
         """
+        if self.session_api_url:
+            return self.session_api_url.rstrip("/")
         parsed = urllib.parse.urlparse(self.lms_endpoint)
         scheme = "https" if parsed.scheme in ("wss", "https") else "http"
         hostname = parsed.hostname or ""
@@ -249,6 +264,7 @@ class Config:
             raise KeyError('LMS_ENDPOINT')
 
         enable_result_retrieval = os.environ.get('ENABLE_RESULT_RETRIEVAL', 'true').lower() in ('true', '1', 'yes')
+        session_api_url = os.environ.get('SESSION_API_URL', '').strip() or None
 
         return cls(
             api_key=os.environ['API_KEY'],
@@ -258,6 +274,7 @@ class Config:
             mime_type_override=mime_type,
             sample_rate=sample_rate,
             bitrate=bitrate,
+            session_api_url=session_api_url,
         )
 
     @property
@@ -519,17 +536,23 @@ async def stream_audio(
             pending_messages.append(message)
 
 
-def poll_and_print_session_results(
+class SessionResultsError(Exception):
+    """The Session API could not be queried."""
+
+
+def fetch_session_results(
     session_api_base_url: str,
     api_key: str,
     session_id: str,
     poll_interval: float = 2.0,
     max_attempts: int = 3,
-) -> None:
-    """Poll /stream_results until results are available, then pretty-print them.
+) -> list[dict]:
+    """Poll /stream_results until results are available and return them.
 
     The session API returns an empty array when results are not yet ready;
     per the API docs, callers should wait at least 1 second before retrying.
+    Returns an empty list if nothing arrived within max_attempts. Raises
+    SessionResultsError if the request itself fails.
     """
     url = f"{session_api_base_url}/stream_results?{urllib.parse.urlencode({'session_id': session_id})}"
 
@@ -540,28 +563,46 @@ def poll_and_print_session_results(
                 results = json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
             body = e.read().decode("utf-8", errors="replace")
-            log.error("Failed to retrieve session results (HTTP %s): %s", e.code, body)
-            return
+            raise SessionResultsError(f"HTTP {e.code}: {body}") from None
         except Exception as e:
-            log.error("Failed to retrieve session results: %s", e)
-            return
+            raise SessionResultsError(str(e)) from e
 
         if results:
-            output = results[0] if len(results) == 1 else results
-            if isinstance(output, dict):
-                log.info(
-                    "Session results: session_id=%s, stream_id=%s, conclusion=%s, probability=%.2f",
-                    output.get('session_id'), output.get('stream_id'),
-                    output.get('conclusion'), output.get('probability') or 0.0,
-                )
-            log.debug("Session results (full):\n%s", json.dumps(output, indent=2))
-            return
+            return results if isinstance(results, list) else [results]
 
         if attempt < max_attempts:
             log.info("Results not ready yet (attempt %d/%d), retrying in %ds...", attempt, max_attempts, int(poll_interval))
             time.sleep(poll_interval)
 
-    log.warning("Session results were not available after %d attempts.", max_attempts)
+    return []
+
+
+def poll_and_print_session_results(
+    session_api_base_url: str,
+    api_key: str,
+    session_id: str,
+    poll_interval: float = 2.0,
+    max_attempts: int = 3,
+) -> None:
+    """Fetch session results and log a one-line summary (full JSON at debug)."""
+    try:
+        results = fetch_session_results(session_api_base_url, api_key, session_id, poll_interval, max_attempts)
+    except SessionResultsError as e:
+        log.error("Failed to retrieve session results: %s", e)
+        return
+
+    if not results:
+        log.warning("Session results were not available after %d attempts.", max_attempts)
+        return
+
+    output = results[0] if len(results) == 1 else results
+    if isinstance(output, dict):
+        log.info(
+            "Session results: session_id=%s, stream_id=%s, conclusion=%s, probability=%.2f",
+            output.get('session_id'), output.get('stream_id'),
+            output.get('conclusion'), output.get('probability') or 0.0,
+        )
+    log.debug("Session results (full):\n%s", json.dumps(output, indent=2))
 
 
 def parse_args():
@@ -575,6 +616,8 @@ Environment variables (loaded from .env file):
   LMS_ENDPOINT              - Full WebSocket URL (required, e.g. wss://lms.example.com/ws)
   FILE_PATH                 - Path to audio file (default: ./audio.wav)
   ENABLE_RESULT_RETRIEVAL   - Poll and pretty-print analysis results after session (default: true)
+  SESSION_API_URL           - Session API base URL (default: derived from LMS_ENDPOINT,
+                              e.g. wss://x.lms.y/ws -> https://x.session-api.y)
 
 Mime type is detected from file extension unless --mime-type is set:
   .wav              -> audio/wav
@@ -589,12 +632,32 @@ Examples:
   --file raw.pcm --rate 8000
   --file track.mp3
   --file data.bin --mime-type 'audio/L16;rate=16000'
+  --dir ./samples --output results.csv
+  --dir ./recordings -o out.csv --max-parallel 10
         """
     )
     parser.add_argument(
         '--file', '-f',
         dest='file_path',
         help='Path to audio file (overrides FILE_PATH env var)'
+    )
+    parser.add_argument(
+        '--dir',
+        dest='dir_path',
+        help='Batch mode: send every media file in this directory and write a CSV of results'
+    )
+    parser.add_argument(
+        '--output', '-o',
+        dest='output_csv',
+        default='results.csv',
+        help='Batch mode: CSV file to write (default: results.csv)'
+    )
+    parser.add_argument(
+        '--max-parallel', '-n',
+        dest='max_parallel',
+        type=int,
+        default=5,
+        help='Batch mode: maximum concurrent sessions (default: 5)'
     )
     parser.add_argument(
         '--mime-type', '-m',
@@ -624,7 +687,12 @@ Examples:
         action='store_true',
         help='Enable debug logging (includes full JSON message bodies)'
     )
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.dir_path and args.file_path:
+        parser.error("--file and --dir cannot be used together")
+    if args.max_parallel < 1:
+        parser.error("--max-parallel must be at least 1")
+    return args
 
 
 def _wav_bitrate(file_path: str) -> int:
@@ -644,16 +712,28 @@ def _wav_bitrate(file_path: str) -> int:
     return calculated
 
 
-async def _websocket_session(args) -> tuple[Config, str]:
-    """Run the WebSocket streaming session and return (config, session_id)."""
-    config = Config.from_env(
+def config_from_args(args) -> Config:
+    return Config.from_env(
         file_path=getattr(args, 'file_path', None),
         mime_type=getattr(args, 'mime_type', None),
         sample_rate=getattr(args, 'rate', None),
         bitrate=getattr(args, 'bitrate', None),
     )
-    is_test_call = args.test
 
+
+async def _websocket_session(args) -> tuple[Config, str]:
+    """Run the WebSocket streaming session and return (config, session_id)."""
+    config = config_from_args(args)
+    session_id = await run_session(config, args.test)
+    return config, session_id
+
+
+async def run_session(
+    config: Config,
+    is_test_call: bool,
+    session_id: str | None = None,
+) -> str:
+    """Stream config.file_path to LMS in one WebSocket session; return the session_id."""
     # Resolve media type before connecting so LPCM missing-rate fails fast.
     media_type = config.resolve_media_type()
     media_source = "override" if config.mime_type_override else "file extension"
@@ -687,7 +767,7 @@ async def _websocket_session(args) -> tuple[Config, str]:
                 f"Media type {media_type!r} is not in server allowed_media: {allowed_media}"
             )
 
-        session_id = str(uuid.uuid4())
+        session_id = session_id or str(uuid.uuid4())
         log.info("Created session_id: %s", session_id)
         log.info("Resolved media type: %s (from %s)", media_type, media_source)
         log.info("Call type: %s", "TEST CALL" if is_test_call else "REAL CALL")
@@ -787,17 +867,23 @@ async def _websocket_session(args) -> tuple[Config, str]:
             log.error("Error during session: session_id=%s, stream_id=%s", session_id, stream_id)
             raise
 
-    return config, session_id
+    return session_id
 
 
 def main(args) -> None:
     logging.basicConfig(
         level=logging.DEBUG if args.debug else logging.INFO,
-        format="%(asctime)s %(levelname)s %(message)s",
+        format="%(asctime)s %(levelname)s %(file_tag)s%(message)s",
         datefmt="%Y-%m-%d %H:%M:%S",
     )
+    for handler in logging.getLogger().handlers:
+        handler.addFilter(FileTagFilter())
     # websockets logs every binary frame at DEBUG — suppress it regardless of our level
     logging.getLogger("websockets").setLevel(logging.WARNING)
+
+    if getattr(args, 'dir_path', None):
+        from .batch import run_batch
+        sys.exit(run_batch(args))
 
     try:
         config, session_id = asyncio.run(_websocket_session(args))

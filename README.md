@@ -48,10 +48,24 @@ FILE_PATH=./audio.wav
 |---|---|---|---|
 | `API_KEY` | Yes | — | API key for authentication |
 | `LMS_ENDPOINT` | Yes | — | Full WebSocket URL (e.g. `wss://lms.example.com/ws`) |
-| `FILE_PATH` | No | `./audio.wav` | Path to the audio file to send |
+| `FILE_PATH` | No | `./audio.wav` | Path to the audio file to send (ignored in batch mode) |
 | `ENABLE_RESULT_RETRIEVAL` | No | `true` | Fetch and display analysis results after the session (see below) |
+| `SESSION_API_URL` | No | derived from `LMS_ENDPOINT` | Session API base URL (e.g. `http://10.0.1.23:8081`) |
 
 Mime type, sample rate, and bitrate are CLI-only (`--mime-type`, `--rate`, `--bitrate`).
+
+By default the Session API URL is derived from `LMS_ENDPOINT`: `wss://` becomes `https://` (`ws://` becomes `http://`), `.lms.` in the hostname becomes `.session-api.`, and a non-standard port is kept. For example, `wss://dev.lms.os.realitydefender.xyz/ws` → `https://dev.session-api.os.realitydefender.xyz`. Set `SESSION_API_URL` when that guess is wrong.
+
+### Running without TLS (e.g. a single-instance deployment)
+
+`LMS_ENDPOINT` accepts `ws://` URLs. On a host with no `.lms.` in its name, the derived Session API URL is the same host and port as the LMS. If the Session API listens on a different port, set `SESSION_API_URL` too:
+
+```env
+LMS_ENDPOINT=ws://10.0.1.23:8080/ws
+SESSION_API_URL=http://10.0.1.23:8081
+```
+
+Use `LMS_ENDPOINT` rather than the legacy `SERVER_ADDRESS` setting, which always builds a `wss://` URL.
 
 **Note:** The source filename sent in metadata is always the basename of `FILE_PATH`.
 
@@ -120,6 +134,36 @@ uv run python src/live_media_scan_producer -f samples/sample.ulaw
 ```
 
 The producer checks the chosen MIME type against the server hello `allowed_media` list and fails early if it is not advertised.
+
+## Batch Mode
+
+Use `--dir` to send every media file in a directory and write the results to a CSV file:
+
+```bash
+uv run python src/live_media_scan_producer --dir ./recordings --output results.csv
+uv run python src/live_media_scan_producer --dir ./recordings -o results.csv --max-parallel 10
+```
+
+- Only files directly in the directory are picked up (no subdirectories). A file is included if its extension is in the [Media Types](#media-types) table. Other files are listed in the log as skipped.
+- The MIME type is chosen per file from its extension. `--mime-type`, `--rate`, `--bitrate` and `--no-test` apply to every file. Headerless LPCM files (`.pcm`, `.raw`, `.l16`, `.s16le`) need `--rate`. Without it they are recorded as errors.
+- Up to `--max-parallel` sessions (default 5) stream at once. Each session streams in real time, so a batch takes about (total audio duration ÷ max-parallel), or less when analysis completes early.
+- Each row is written to the CSV as soon as its file finishes, so an interrupted run keeps the results it already has. Rows are in completion order, not filename order.
+- A file that fails does not stop the batch. Its error goes in the `error` column, and the process exits with status 1 if any file failed.
+
+CSV columns:
+
+| Column | Source |
+|---|---|
+| `filename` | Name of the file in the directory |
+| `media_type` | MIME type sent in the start request |
+| `session_id`, `stream_id` | Identifiers for the session |
+| `conclusion`, `probability`, `reason` | Session API verdict |
+| `inconclusive_code`, `inconclusive_primary_contributor` | From `inconclusive_reason` (code, and the primary contributor's code); only set for INCONCLUSIVE results |
+| `languages` | Detected languages joined with `;` (unsupported ones marked `(unsupported)`) |
+| `milliseconds_to_conclusion`, `created_at`, `updated_at` | Session API timing fields |
+| `error` | Why the file failed, if it did |
+
+Nested Session API fields (CCF runlist, `metadata`, the full contributor list, segment counts) and the deprecated `call_id` are not included.
 
 ## How It Works
 

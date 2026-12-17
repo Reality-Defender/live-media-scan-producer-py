@@ -180,6 +180,41 @@ class TestConfig(unittest.TestCase):
 
         self.assertEqual(config.lms_endpoint, 'wss://legacy.example.com:443/ws')
 
+    @patch.dict(os.environ, {
+        'API_KEY': 'test-key',
+        'LMS_ENDPOINT': 'wss://dev.lms.os.realitydefender.xyz:443/ws',
+    }, clear=True)
+    @patch('live_media_scan_producer.main.load_dotenv')
+    def test_session_api_url_derived_from_lms_endpoint(self, mock_load_dotenv):
+        config = Config.from_env()
+
+        self.assertIsNone(config.session_api_url)
+        self.assertEqual(config.session_api_base_url, 'https://dev.session-api.os.realitydefender.xyz')
+
+    @patch.dict(os.environ, {
+        'API_KEY': 'test-key',
+        'LMS_ENDPOINT': 'ws://10.0.1.23:8080/ws',
+        'SESSION_API_URL': 'http://10.0.1.23:8081/',
+    }, clear=True)
+    @patch('live_media_scan_producer.main.load_dotenv')
+    def test_session_api_url_override(self, mock_load_dotenv):
+        config = Config.from_env()
+
+        self.assertEqual(config.lms_endpoint, 'ws://10.0.1.23:8080/ws')
+        self.assertEqual(config.session_api_base_url, 'http://10.0.1.23:8081')
+
+    @patch.dict(os.environ, {
+        'API_KEY': 'test-key',
+        'LMS_ENDPOINT': 'ws://10.0.1.23:8080/ws',
+        'SESSION_API_URL': '  ',
+    }, clear=True)
+    @patch('live_media_scan_producer.main.load_dotenv')
+    def test_blank_session_api_url_falls_back_to_derived(self, mock_load_dotenv):
+        config = Config.from_env()
+
+        self.assertIsNone(config.session_api_url)
+        self.assertEqual(config.session_api_base_url, 'http://10.0.1.23:8080')
+
     @patch.dict(os.environ, {}, clear=True)
     @patch('live_media_scan_producer.main.load_dotenv')
     def test_config_missing_env_vars(self, mock_load_dotenv):
@@ -917,3 +952,25 @@ class TestWAVStreaming(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestSingleFileSessionApiUrl(unittest.TestCase):
+    @patch.dict(os.environ, {
+        'API_KEY': 'test-key',
+        'LMS_ENDPOINT': 'ws://10.0.1.23:8080/ws',
+        'SESSION_API_URL': 'http://10.0.1.23:8081',
+    }, clear=True)
+    @patch('live_media_scan_producer.main.load_dotenv')
+    @patch('live_media_scan_producer.main.poll_and_print_session_results')
+    @patch('live_media_scan_producer.main.run_session', new_callable=AsyncMock, return_value='sess-1')
+    def test_single_file_mode_uses_session_api_url(self, mock_run, mock_poll, mock_load_dotenv):
+        from argparse import Namespace
+        args = Namespace(
+            file_path='call.wav', dir_path=None, mime_type=None, rate=None,
+            bitrate=None, test=True, debug=False,
+        )
+
+        main.main(args)
+
+        mock_run.assert_awaited_once()
+        mock_poll.assert_called_once_with('http://10.0.1.23:8081', 'test-key', 'sess-1')
