@@ -193,19 +193,19 @@ class TestConfig(unittest.TestCase):
 
     @patch.dict(os.environ, {
         'API_KEY': 'test-key',
-        'LMS_ENDPOINT': 'ws://10.0.1.23:8080/ws',
-        'SESSION_API_URL': 'http://10.0.1.23:8081/',
+        'LMS_ENDPOINT': 'ws://10.0.1.23:8082/ws',
+        'SESSION_API_URL': 'http://10.0.1.23:8080/',
     }, clear=True)
     @patch('live_media_scan_producer.main.load_dotenv')
     def test_session_api_url_override(self, mock_load_dotenv):
         config = Config.from_env()
 
-        self.assertEqual(config.lms_endpoint, 'ws://10.0.1.23:8080/ws')
-        self.assertEqual(config.session_api_base_url, 'http://10.0.1.23:8081')
+        self.assertEqual(config.lms_endpoint, 'ws://10.0.1.23:8082/ws')
+        self.assertEqual(config.session_api_base_url, 'http://10.0.1.23:8080')
 
     @patch.dict(os.environ, {
         'API_KEY': 'test-key',
-        'LMS_ENDPOINT': 'ws://10.0.1.23:8080/ws',
+        'LMS_ENDPOINT': 'ws://10.0.1.23:8082/ws',
         'SESSION_API_URL': '  ',
     }, clear=True)
     @patch('live_media_scan_producer.main.load_dotenv')
@@ -213,7 +213,7 @@ class TestConfig(unittest.TestCase):
         config = Config.from_env()
 
         self.assertIsNone(config.session_api_url)
-        self.assertEqual(config.session_api_base_url, 'http://10.0.1.23:8080')
+        self.assertEqual(config.session_api_base_url, 'http://10.0.1.23:8082')
 
     @patch.dict(os.environ, {}, clear=True)
     @patch('live_media_scan_producer.main.load_dotenv')
@@ -957,8 +957,8 @@ if __name__ == '__main__':
 class TestSingleFileSessionApiUrl(unittest.TestCase):
     @patch.dict(os.environ, {
         'API_KEY': 'test-key',
-        'LMS_ENDPOINT': 'ws://10.0.1.23:8080/ws',
-        'SESSION_API_URL': 'http://10.0.1.23:8081',
+        'LMS_ENDPOINT': 'ws://10.0.1.23:8082/ws',
+        'SESSION_API_URL': 'http://10.0.1.23:8080',
     }, clear=True)
     @patch('live_media_scan_producer.main.load_dotenv')
     @patch('live_media_scan_producer.main.poll_and_print_session_results')
@@ -973,4 +973,4 @@ class TestSingleFileSessionApiUrl(unittest.TestCase):
         main.main(args)
 
         mock_run.assert_awaited_once()
-        mock_poll.assert_called_once_with('http://10.0.1.23:8081', 'test-key', 'sess-1')
+        mock_poll.assert_called_once_with('http://10.0.1.23:8080', 'test-key', 'sess-1')

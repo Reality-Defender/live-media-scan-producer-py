@@ -50,7 +50,7 @@ FILE_PATH=./audio.wav
 | `LMS_ENDPOINT` | Yes | — | Full WebSocket URL (e.g. `wss://lms.example.com/ws`) |
 | `FILE_PATH` | No | `./audio.wav` | Path to the audio file to send (ignored in batch mode) |
 | `ENABLE_RESULT_RETRIEVAL` | No | `true` | Fetch and display analysis results after the session (see below) |
-| `SESSION_API_URL` | No | derived from `LMS_ENDPOINT` | Session API base URL (e.g. `http://10.0.1.23:8081`) |
+| `SESSION_API_URL` | No | derived from `LMS_ENDPOINT` | Session API base URL (e.g. `http://10.0.1.23:8080`) |
 
 Mime type, sample rate, and bitrate are CLI-only (`--mime-type`, `--rate`, `--bitrate`).
 
@@ -58,11 +58,11 @@ By default the Session API URL is derived from `LMS_ENDPOINT`: `wss://` becomes 
 
 ### Running without TLS (e.g. a single-instance deployment)
 
-`LMS_ENDPOINT` accepts `ws://` URLs. On a host with no `.lms.` in its name, the derived Session API URL is the same host and port as the LMS. If the Session API listens on a different port, set `SESSION_API_URL` too:
+`LMS_ENDPOINT` accepts `ws://` URLs. On a host with no `.lms.` in its name, the derived Session API URL is the same host and port as the LMS. If the Session API listens on a different port, set `SESSION_API_URL` too. A single-instance RealCall deployment serves the LMS on port 8082 and the Session API on port 8080:
 
 ```env
-LMS_ENDPOINT=ws://10.0.1.23:8080/ws
-SESSION_API_URL=http://10.0.1.23:8081
+LMS_ENDPOINT=ws://10.0.1.23:8082/ws
+SESSION_API_URL=http://10.0.1.23:8080
 ```
 
 Use `LMS_ENDPOINT` rather than the legacy `SERVER_ADDRESS` setting, which always builds a `wss://` URL.
