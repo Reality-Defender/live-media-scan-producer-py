@@ -544,8 +544,8 @@ def fetch_session_results(
     session_api_base_url: str,
     api_key: str,
     session_id: str,
-    poll_interval: float = 2.0,
-    max_attempts: int = 3,
+    poll_interval: float = 3.0,
+    max_attempts: int = 5,
 ) -> list[dict]:
     """Poll /stream_results until results are available and return them.
 
@@ -581,8 +581,8 @@ def poll_and_print_session_results(
     session_api_base_url: str,
     api_key: str,
     session_id: str,
-    poll_interval: float = 2.0,
-    max_attempts: int = 3,
+    poll_interval: float = 3.0,
+    max_attempts: int = 5,
 ) -> None:
     """Fetch session results and log a one-line summary (full JSON at debug)."""
     try:
