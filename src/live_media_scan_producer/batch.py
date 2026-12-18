@@ -2,6 +2,7 @@
 import asyncio
 import csv
 import dataclasses
+import json
 import logging
 import os
 import time
@@ -30,6 +31,8 @@ CSV_FIELDS = [
     "reason",
     "inconclusive_code",
     "inconclusive_primary_contributor",
+    "ccf_detail",
+    "ccf_runs",
     "languages",
     "milliseconds_to_conclusion",
     "created_at",
@@ -70,17 +73,32 @@ def _format_languages(languages: Any) -> str:
     return ";".join(parts)
 
 
+def _compact_json(value: Any) -> str:
+    return json.dumps(value, separators=(",", ":"))
+
+
+def _has_content_filtering_contributor(inconclusive: dict) -> bool:
+    contributors = inconclusive.get("contributors")
+    if not isinstance(contributors, list):
+        return False
+    return any(isinstance(c, dict) and c.get("source") == "content_filtering" for c in contributors)
+
+
 def flatten_result(result: dict) -> dict[str, Any]:
     """Pick the CSV-friendly subset of one Session API stream result.
 
-    Nested structures (CCF runlist, metadata, contributor lists) are left out;
-    the inconclusive_reason object is reduced to its code and primary contributor.
+    The inconclusive_reason object is reduced to its code and primary contributor.
+    Content filtering (CCF) detail is kept as compact JSON in two columns:
+    ccf_detail holds the whole inconclusive_reason when CCF contributed to it, and
+    ccf_runs holds content_filtering_runs when CCF ran. metadata is left out.
     """
     inconclusive = result.get("inconclusive_reason")
     if not isinstance(inconclusive, dict):
         inconclusive = {}
     primary = inconclusive.get("primary_contributor")
     primary_code = primary.get("code") if isinstance(primary, dict) else primary
+
+    runs = result.get("content_filtering_runs")
 
     reason = result.get("reason")
     if reason is not None and not isinstance(reason, str):
@@ -98,6 +116,8 @@ def flatten_result(result: dict) -> dict[str, Any]:
         "milliseconds_to_conclusion": result.get("milliseconds_to_conclusion"),
         "created_at": result.get("created_at"),
         "updated_at": result.get("updated_at"),
+        "ccf_detail": _compact_json(inconclusive) if _has_content_filtering_contributor(inconclusive) else None,
+        "ccf_runs": _compact_json(runs) if isinstance(runs, list) and runs else None,
     }
 
 

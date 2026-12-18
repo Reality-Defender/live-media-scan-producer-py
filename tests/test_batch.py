@@ -1,5 +1,6 @@
 import csv
 import dataclasses
+import json
 import os
 import tempfile
 import unittest
@@ -28,7 +29,7 @@ SAMPLE_RESULT = {
     },
     "languages": [{"language": "en", "supported": True}, {"language": "xx", "supported": False}],
     "metadata": {"foo": "bar"},
-    "ccf_runlist": [{"rule": "a", "matched": True}],
+    "content_filtering_runs": None,
     "milliseconds_to_conclusion": 8123,
     "created_at": "2026-12-16T10:00:00Z",
     "updated_at": "2026-12-16T10:00:09Z",
@@ -63,7 +64,8 @@ class TestFlattenResult(unittest.TestCase):
         self.assertEqual(flat["inconclusive_primary_contributor"], "SILENCE")
         self.assertNotIn("total_segment_count", flat)
         self.assertEqual(flat["languages"], "en;xx(unsupported)")
-        self.assertNotIn("ccf_runlist", flat)
+        self.assertIsNone(flat["ccf_detail"])  # no content_filtering contributor
+        self.assertIsNone(flat["ccf_runs"])
         self.assertNotIn("metadata", flat)
         self.assertNotIn("call_id", flat)
         self.assertTrue(set(flat) <= set(batch.CSV_FIELDS))
@@ -73,6 +75,51 @@ class TestFlattenResult(unittest.TestCase):
 
         self.assertEqual(flat["reason"], "clean")
         self.assertIsNone(flat["inconclusive_code"])
+        self.assertIsNone(flat["ccf_detail"])
+        self.assertIsNone(flat["ccf_runs"])
+
+    def test_ccf_detail_has_content_filtering_inconclusive_reason(self):
+        reason = {
+            "code": "recognized_system_voice",
+            "primary_contributor": {"code": "recognized_system_voice", "source": "content_filtering", "count": 1},
+            "contributors": [{"code": "recognized_system_voice", "source": "content_filtering", "count": 1}],
+            "total_segment_count": 3,
+            "processed_segment_count": 2,
+            "skipped_segment_count": 1,
+            "unclassified_segment_count": 0,
+        }
+        runs = [{
+            "order": 1,
+            "outcome": "prerecorded_machine_response",
+            "category": "voicemail",
+            "disposition": "final",
+            "segment_ids": ["2z3ExBoJa3qlgCnjhxkD8kjyhXL"],
+        }]
+        flat = batch.flatten_result({
+            "conclusion": "INCONCLUSIVE",
+            "inconclusive_reason": reason,
+            "content_filtering_runs": runs,
+        })
+
+        self.assertEqual(flat["inconclusive_primary_contributor"], "recognized_system_voice")
+        self.assertEqual(json.loads(flat["ccf_detail"]), reason)
+        self.assertEqual(json.loads(flat["ccf_runs"]), runs)
+
+    def test_preprocessing_voicemail_is_not_ccf(self):
+        reason = {
+            "code": "recognized_system_voice",
+            "contributors": [{
+                "code": "recognized_system_voice",
+                "source": "preprocessing",
+                "preprocessing_conclusion": "SKIP_VOICEMAIL",
+                "count": 3,
+            }],
+        }
+        flat = batch.flatten_result({"conclusion": "INCONCLUSIVE", "inconclusive_reason": reason, "content_filtering_runs": []})
+
+        self.assertEqual(flat["inconclusive_code"], "recognized_system_voice")
+        self.assertIsNone(flat["ccf_detail"])
+        self.assertIsNone(flat["ccf_runs"])
         self.assertEqual(flat["languages"], "")
 
 

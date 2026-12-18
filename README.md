@@ -159,11 +159,13 @@ CSV columns:
 | `session_id`, `stream_id` | Identifiers for the session |
 | `conclusion`, `probability`, `reason` | Session API verdict |
 | `inconclusive_code`, `inconclusive_primary_contributor` | From `inconclusive_reason` (code, and the primary contributor's code); only set for INCONCLUSIVE results |
+| `ccf_detail` | The full `inconclusive_reason` object as compact JSON (code, contributors, segment counts). Only set when content filtering (CCF) contributed to it, i.e. a contributor has `source` `content_filtering` |
+| `ccf_runs` | `content_filtering_runs` as compact JSON (one entry per CCF pass: `order`, `outcome`, `category`, `disposition`, `segment_ids`). Blank when CCF produced no runs |
 | `languages` | Detected languages joined with `;` (unsupported ones marked `(unsupported)`) |
 | `milliseconds_to_conclusion`, `created_at`, `updated_at` | Session API timing fields |
 | `error` | Why the file failed, if it did |
 
-Nested Session API fields (CCF runlist, `metadata`, the full contributor list, segment counts) and the deprecated `call_id` are not included.
+`metadata`, `content_filtering_categories` and the deprecated `call_id` are not included.
 
 ## How It Works
 
