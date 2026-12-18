@@ -158,14 +158,14 @@ CSV columns:
 | `media_type` | MIME type sent in the start request |
 | `session_id`, `stream_id` | Identifiers for the session |
 | `conclusion`, `probability`, `reason` | Session API verdict |
-| `inconclusive_code`, `inconclusive_primary_contributor` | From `inconclusive_reason` (code, and the primary contributor's code); only set for INCONCLUSIVE results |
-| `ccf_detail` | The full `inconclusive_reason` object as compact JSON (code, contributors, segment counts). Only set when content filtering (CCF) contributed to it, i.e. a contributor has `source` `content_filtering` |
-| `ccf_runs` | `content_filtering_runs` as compact JSON (one entry per CCF pass: `order`, `outcome`, `category`, `disposition`, `segment_ids`). Blank when CCF produced no runs |
+| `inconclusive_code` | `inconclusive_reason.code`; only set when the result has an `inconclusive_reason` |
+| `inconclusive_contributors` | All `inconclusive_reason.contributors` as `code:source` pairs joined with `;`, most frequent first, each pair once (e.g. `recognized_system_voice:content_filtering` or `silence:preprocessing;insufficient_speech:aggregation`). Sources are `preprocessing`, `content_filtering` (CCF) and `aggregation` |
+| `ccf_runs` | `content_filtering_runs` as compact JSON (one entry per CCF pass: `order`, `outcome`, `category`, `disposition`, `segment_ids`). Only set when CCF found prerecorded audio, i.e. at least one run's `outcome` is `prerecorded_machine_response`, whatever the conclusion. Blank when CCF did not run or only found `non_prerecorded_machine_response` |
 | `languages` | Detected languages joined with `;` (unsupported ones marked `(unsupported)`) |
 | `milliseconds_to_conclusion`, `created_at`, `updated_at` | Session API timing fields |
 | `error` | Why the file failed, if it did |
 
-`metadata`, `content_filtering_categories` and the deprecated `call_id` are not included.
+Contributor counts, the `inconclusive_reason` segment counts, `metadata`, `content_filtering_categories` and the deprecated `call_id` are not included.
 
 ## How It Works
 

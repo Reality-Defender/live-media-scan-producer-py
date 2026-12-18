@@ -30,8 +30,7 @@ CSV_FIELDS = [
     "probability",
     "reason",
     "inconclusive_code",
-    "inconclusive_primary_contributor",
-    "ccf_detail",
+    "inconclusive_contributors",
     "ccf_runs",
     "languages",
     "milliseconds_to_conclusion",
@@ -77,27 +76,50 @@ def _compact_json(value: Any) -> str:
     return json.dumps(value, separators=(",", ":"))
 
 
-def _has_content_filtering_contributor(inconclusive: dict) -> bool:
+def _contributors(inconclusive: dict) -> list[dict]:
     contributors = inconclusive.get("contributors")
     if not isinstance(contributors, list):
+        return []
+    return [c for c in contributors if isinstance(c, dict)]
+
+
+def _ccf_found(runs: Any) -> bool:
+    """True if any content filtering run classified the audio as prerecorded."""
+    if not isinstance(runs, list):
         return False
-    return any(isinstance(c, dict) and c.get("source") == "content_filtering" for c in contributors)
+    return any(isinstance(r, dict) and r.get("outcome") == "prerecorded_machine_response" for r in runs)
+
+
+def _format_contributors(contributors: list[dict]) -> str:
+    """Join contributors as code:source with ';', in API order (most frequent first).
+
+    A pair is listed once even when the API has several contributors for it
+    (e.g. low_quality_audio from both SKIP_LOW_QUALITY and SKIP_LOUDNESS).
+    """
+    pairs: list[str] = []
+    for contributor in contributors:
+        code = contributor.get("code")
+        if not code:
+            continue
+        source = contributor.get("source")
+        pair = f"{code}:{source}" if source else str(code)
+        if pair not in pairs:
+            pairs.append(pair)
+    return ";".join(pairs)
 
 
 def flatten_result(result: dict) -> dict[str, Any]:
     """Pick the CSV-friendly subset of one Session API stream result.
 
-    The inconclusive_reason object is reduced to its code and primary contributor.
-    Content filtering (CCF) detail is kept as compact JSON in two columns:
-    ccf_detail holds the whole inconclusive_reason when CCF contributed to it, and
-    ccf_runs holds content_filtering_runs when CCF ran. metadata is left out.
+    The inconclusive_reason object is reduced to its code and its contributors as
+    code:source pairs. When CCF (content filtering) found prerecorded audio in any
+    run, whatever the conclusion, content_filtering_runs goes in ccf_runs as
+    compact JSON. metadata is left out.
     """
     inconclusive = result.get("inconclusive_reason")
     if not isinstance(inconclusive, dict):
         inconclusive = {}
-    primary = inconclusive.get("primary_contributor")
-    primary_code = primary.get("code") if isinstance(primary, dict) else primary
-
+    contributors = _contributors(inconclusive)
     runs = result.get("content_filtering_runs")
 
     reason = result.get("reason")
@@ -111,13 +133,12 @@ def flatten_result(result: dict) -> dict[str, Any]:
         "probability": result.get("probability"),
         "reason": reason,
         "inconclusive_code": inconclusive.get("code"),
-        "inconclusive_primary_contributor": primary_code,
+        "inconclusive_contributors": _format_contributors(contributors),
         "languages": _format_languages(result.get("languages")),
         "milliseconds_to_conclusion": result.get("milliseconds_to_conclusion"),
         "created_at": result.get("created_at"),
         "updated_at": result.get("updated_at"),
-        "ccf_detail": _compact_json(inconclusive) if _has_content_filtering_contributor(inconclusive) else None,
-        "ccf_runs": _compact_json(runs) if isinstance(runs, list) and runs else None,
+        "ccf_runs": _compact_json(runs) if _ccf_found(runs) else None,
     }
 
 
